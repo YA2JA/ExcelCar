@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MES AGV Loop — Pipeline YOLO</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header>
+    <h1>MES AGV Loop · Pipeline YOLO</h1>
+    <p class="subtitle">Phase 1 — collecte, annotation (Make-Sense) et auto-étiquetage</p>
+  </header>
+
+  <main>
+    <section class="card create">
+      <h2>Caméra</h2>
+      <div class="camera-row">
+        <select id="camera-select" aria-label="Choix de la caméra"></select>
+        <button id="camera-refresh" type="button">↻ Re-détecter</button>
+        <span id="camera-hint" class="result"></span>
+      </div>
+    </section>
+
+    <section class="card create">
+      <h2>Nouveau projet</h2>
+      <form id="create-form">
+        <input id="project-name" type="text" placeholder="Nom du projet (ex. boucle_2025)" required />
+        <button type="submit" class="primary">Créer</button>
+      </form>
+    </section>
+
+    <section id="projects">
+      <div class="projects-head">
+        <h2>Projets</h2>
+        <button id="refresh" type="button">Rafraîchir</button>
+      </div>
+      <div id="project-list" class="project-list"></div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/app.js"></script>
+</body>
+</html>

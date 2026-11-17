@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.uv/
+
+# Données de travail (générées à l'exécution)
+data/
+*.zip
+
+# Environnements
+.env
