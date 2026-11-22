@@ -26,6 +26,26 @@ class Recorder:
         self._stop_event = threading.Event()
         self._video_path: str | None = None
         self._started_at: float | None = None
+        self._latest_jpeg: bytes | None = None
+
+    def get_snapshot(self, camera_index: int = 0) -> bytes | None:
+        """Retourne une frame JPEG (depuis l'enregistrement en cours ou par capture directe)."""
+        with self._lock:
+            if self._recording:
+                return self._latest_jpeg
+
+        with _silence_native_stderr():
+            backend = cv2.CAP_V4L2 if platform.system() == "Linux" else None
+            cap = cv2.VideoCapture(camera_index, backend) if backend is not None else cv2.VideoCapture(camera_index)
+            if not cap.isOpened():
+                cap.release()
+                return None
+            ok, frame = cap.read()
+            cap.release()
+            if not ok or frame is None:
+                return None
+            ret, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            return buf.tobytes() if ret else None
 
     def start(
         self,
@@ -77,13 +97,20 @@ class Recorder:
             self._finish(cap)
             return
 
+        count = 0
         try:
             while not self._stop_event.is_set():
+                count += 1
+                if count % 2 == 0:
+                    ret, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
+                    if ret:
+                        self._latest_jpeg = buf.tobytes()
                 writer.write(frame)
                 ok, frame = cap.read()
                 if not ok:
                     break
         finally:
+            self._latest_jpeg = None
             writer.release()
             cap.release()
             with self._lock:

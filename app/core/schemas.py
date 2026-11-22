@@ -91,3 +91,31 @@ class AutolabelResult(BaseModel):
     sampled_frames: int
     annotated_frames: int
     output_dir: str
+
+
+# ---------------------------------------------------------------------------
+# Visualisation des images / frames
+# ---------------------------------------------------------------------------
+class BoundingBox(BaseModel):
+    class_id: int
+    class_name: str
+    x: float
+    y: float
+    w: float
+    h: float
+
+
+class FrameItem(BaseModel):
+    name: str
+    url: str
+    size: int
+    has_label: bool
+    boxes: list[BoundingBox] = []
+
+
+class FramesListResponse(BaseModel):
+    project: str
+    source: str
+    count: int
+    frames: list[FrameItem]
+

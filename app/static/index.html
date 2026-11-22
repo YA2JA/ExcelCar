@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MES AGV Loop — Pipeline YOLO</title>
-  <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/style.css?v=2" />
 </head>
 <body>
   <header>
@@ -13,12 +13,27 @@
   </header>
 
   <main>
-    <section class="card create">
-      <h2>Caméra</h2>
+    <section class="card camera-card">
+      <div class="camera-card-header">
+        <div>
+          <h2>Caméra & Cadrage</h2>
+          <span class="subtitle-sm">Aperçu en direct (JavaScript) pour orienter la caméra avant enregistrement</span>
+        </div>
+        <button id="camera-js-toggle" type="button" class="btn-sm btn-primary-soft">
+          👁 Voir le direct (JS)
+        </button>
+      </div>
       <div class="camera-row">
         <select id="camera-select" aria-label="Choix de la caméra"></select>
         <button id="camera-refresh" type="button">↻ Re-détecter</button>
         <span id="camera-hint" class="result"></span>
+      </div>
+      <div id="camera-js-container" class="camera-preview-box" hidden>
+        <div class="camera-preview-wrap">
+          <video id="camera-js-video" autoplay playsinline muted></video>
+          <div class="camera-live-badge">● DIRECT JS (Cadrage)</div>
+          <button id="camera-js-close" type="button" class="camera-close-overlay" title="Couper le direct">✕ Arrêter</button>
+        </div>
       </div>
     </section>
 
@@ -40,6 +55,60 @@
   </main>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="/app.js"></script>
+
+  <!-- Modale Visionneuse d'Image (Lightbox) -->
+  <div id="image-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-image-title">
+    <div class="modal-backdrop" id="modal-image-backdrop"></div>
+    <div class="modal-dialog modal-image-dialog">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <h3 id="modal-image-title">frame_000000.jpg</h3>
+          <span id="modal-image-meta" class="modal-meta"></span>
+        </div>
+        <div class="modal-actions">
+          <label class="toggle-control" id="modal-bbox-toggle-label" title="Afficher/masquer les boîtes englobantes">
+            <input type="checkbox" id="modal-bbox-toggle" checked />
+            <span class="toggle-text">Annotations</span>
+          </label>
+          <a id="modal-download-btn" class="modal-btn" download title="Télécharger cette image">⬇ Télécharger</a>
+          <button id="modal-delete-btn" type="button" class="modal-btn danger" title="Supprimer cette frame">🗑 Supprimer</button>
+          <button id="modal-close-btn" type="button" class="modal-close" aria-label="Fermer" title="Fermer (Échap)">✕</button>
+        </div>
+      </div>
+
+      <div class="modal-body modal-image-body">
+        <button id="modal-prev-btn" type="button" class="modal-nav nav-prev" aria-label="Image précédente" title="Précédente (Flèche gauche)">‹</button>
+        <div class="modal-viewport" id="modal-viewport">
+          <div class="modal-stage" id="modal-stage">
+            <img id="modal-image" src="" alt="Aperçu de la frame" />
+            <div id="modal-bbox-layer" class="bbox-layer"></div>
+          </div>
+        </div>
+        <button id="modal-next-btn" type="button" class="modal-nav nav-next" aria-label="Image suivante" title="Suivante (Flèche droite)">›</button>
+      </div>
+
+      <div class="modal-footer">
+        <span id="modal-counter" class="modal-counter">1 / 1</span>
+        <div id="modal-legend" class="modal-legend"></div>
+        <span class="modal-hint">← / → : Naviguer · Échap : Fermer</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modale Lecteur Vidéo -->
+  <div id="video-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-video-title">
+    <div class="modal-backdrop" id="modal-video-backdrop"></div>
+    <div class="modal-dialog modal-video-dialog">
+      <div class="modal-header">
+        <h3 id="modal-video-title">Vidéo enregistrée</h3>
+        <button id="modal-video-close-btn" type="button" class="modal-close" aria-label="Fermer">✕</button>
+      </div>
+      <div class="modal-body modal-video-body">
+        <video id="modal-video-element" controls preload="metadata"></video>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js?v=2"></script>
 </body>
 </html>

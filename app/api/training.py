@@ -8,12 +8,14 @@ import zipfile
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 
 from app.core import schemas
 from app.core.config import (
+    CLASS_NAMES,
     DEFAULT_DEDUP_THRESHOLD,
     DEFAULT_FPS,
+    IMAGE_EXTENSIONS,
     PROJECT_SUBDIRS,
 )
 from app.training import autolabel, dataset, frames, labels_io, projects
@@ -44,6 +46,39 @@ def _subdir(project: Path, key: str) -> Path:
 @router.get("/cameras", response_model=list[schemas.CameraInfo])
 def get_cameras() -> list[dict]:
     return list_cameras()
+
+
+@router.get("/cameras/snapshot")
+def get_camera_snapshot(camera_index: int = 0) -> Response:
+    data = recorder.get_snapshot(camera_index)
+    if not data:
+        raise HTTPException(status_code=503, detail="Impossible de capturer une image de la caméra.")
+    return Response(
+        content=data,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
+
+
+@router.get("/cameras/stream")
+def get_camera_stream(camera_index: int = 0) -> StreamingResponse:
+    import time
+
+    def iter_frames():
+        while True:
+            data = recorder.get_snapshot(camera_index)
+            if data:
+                yield (
+                    b"--frame\r\n"
+                    b"Content-Type: image/jpeg\r\n\r\n" + data + b"\r\n"
+                )
+            time.sleep(0.06)
+
+    return StreamingResponse(
+        iter_frames(),
+        media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -274,3 +309,157 @@ def run_autolabel(name: str, payload: schemas.AutolabelRequest) -> dict:
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Visualisation des images (frames & auto-annotations)
+# ---------------------------------------------------------------------------
+def _resolve_image_dirs(project: Path, source: str) -> tuple[Path, Path]:
+    if source == "frames":
+        return _subdir(project, "frames"), _subdir(project, "labels")
+    elif source == "autolabel":
+        autolabel_dir = _subdir(project, "autolabel")
+        return autolabel_dir / "images", autolabel_dir / "labels"
+    raise HTTPException(status_code=400, detail="Source invalide. Utilisez 'frames' ou 'autolabel'.")
+
+
+@router.get("/projects/{name}/frames", response_model=schemas.FramesListResponse)
+def list_frames(name: str, source: str = "frames") -> dict:
+    project = _get_project(name)
+    images_dir, labels_dir = _resolve_image_dirs(project, source)
+
+    if not images_dir.exists():
+        return {"project": name, "source": source, "count": 0, "frames": []}
+
+    items: list[dict] = []
+    for p in sorted(images_dir.iterdir(), key=lambda x: x.name):
+        if not p.is_file() or p.suffix.lower() not in IMAGE_EXTENSIONS:
+            continue
+
+        boxes: list[dict] = []
+        has_label = False
+        label_path = labels_dir / f"{p.stem}.txt"
+        if label_path.exists():
+            raw_boxes = labels_io.read_yolo_label(label_path)
+            if raw_boxes:
+                has_label = True
+                for cid, x, y, w, h in raw_boxes:
+                    cname = CLASS_NAMES[cid] if 0 <= cid < len(CLASS_NAMES) else f"classe_{cid}"
+                    boxes.append({
+                        "class_id": cid,
+                        "class_name": cname,
+                        "x": x,
+                        "y": y,
+                        "w": w,
+                        "h": h,
+                    })
+
+        items.append({
+            "name": p.name,
+            "url": f"/api/training/projects/{name}/frames/{p.name}?source={source}",
+            "size": p.stat().st_size,
+            "has_label": has_label,
+            "boxes": boxes,
+        })
+
+    return {
+        "project": name,
+        "source": source,
+        "count": len(items),
+        "frames": items,
+    }
+
+
+@router.get("/projects/{name}/frames/{filename}")
+def get_frame(name: str, filename: str, source: str = "frames"):
+    project = _get_project(name)
+    images_dir, _ = _resolve_image_dirs(project, source)
+
+    clean_name = Path(filename).name
+    if clean_name != filename or not any(clean_name.lower().endswith(ext) for ext in IMAGE_EXTENSIONS):
+        raise HTTPException(status_code=400, detail="Nom de fichier invalide.")
+
+    image_path = images_dir / clean_name
+    if not image_path.exists() or not image_path.is_file():
+        raise HTTPException(status_code=404, detail="Image introuvable.")
+
+    ext = clean_name.lower().rsplit(".", 1)[-1]
+    media_type = "image/png" if ext == "png" else "image/jpeg"
+    return FileResponse(image_path, media_type=media_type)
+
+
+@router.delete("/projects/{name}/frames")
+def delete_all_frames(name: str, source: str = "frames") -> dict:
+    project = _get_project(name)
+    images_dir, labels_dir = _resolve_image_dirs(project, source)
+
+    deleted_count = 0
+    if images_dir.exists():
+        for p in list(images_dir.iterdir()):
+            if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS:
+                p.unlink()
+                deleted_count += 1
+                if labels_dir.exists():
+                    label_file = labels_dir / f"{p.stem}.txt"
+                    if label_file.exists():
+                        label_file.unlink()
+
+    return {"deleted": deleted_count, "source": source}
+
+
+@router.delete("/projects/{name}/frames/{filename}", status_code=204)
+def delete_frame(name: str, filename: str, source: str = "frames") -> None:
+    project = _get_project(name)
+    images_dir, labels_dir = _resolve_image_dirs(project, source)
+
+    clean_name = Path(filename).name
+    if clean_name != filename:
+        raise HTTPException(status_code=400, detail="Nom de fichier invalide.")
+
+    image_path = images_dir / clean_name
+    if not image_path.exists() or not image_path.is_file():
+        raise HTTPException(status_code=404, detail="Image introuvable.")
+
+    image_path.unlink()
+    label_path = labels_dir / f"{image_path.stem}.txt"
+    if label_path.exists():
+        label_path.unlink()
+
+
+@router.get("/projects/{name}/frames.zip")
+def download_frames_zip(name: str, source: str = "frames") -> StreamingResponse:
+    project = _get_project(name)
+    images_dir, _ = _resolve_image_dirs(project, source)
+
+    if not images_dir.exists():
+        raise HTTPException(status_code=404, detail="Dossier d'images introuvable.")
+
+    images = [p for p in sorted(images_dir.iterdir()) if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS]
+    if not images:
+        raise HTTPException(status_code=400, detail="Aucune image à exporter.")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for img in images:
+            zf.write(img, arcname=img.name)
+    buf.seek(0)
+
+    filename = f"{name}_{source}.zip"
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Vidéo brute du projet
+# ---------------------------------------------------------------------------
+@router.get("/projects/{name}/video")
+def get_project_video(name: str):
+    project = _get_project(name)
+    video = _subdir(project, "raw") / RAW_VIDEO_NAME
+    if not video.exists() or not video.is_file():
+        raise HTTPException(status_code=404, detail="Aucune vidéo enregistrée pour ce projet.")
+    return FileResponse(video, media_type="video/mp4")
+
