@@ -79,11 +79,18 @@ function initJsWebcam() {
   const container = document.getElementById("camera-js-container");
   const video = document.getElementById("camera-js-video");
   const select = document.getElementById("camera-select");
+  const hint = document.getElementById("camera-hint");
 
   if (!toggleBtn || !container || !video) return;
 
   async function startDirect() {
     stopDirect();
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      toast("L'accès webcam (getUserMedia) n'est pas supporté par ce navigateur ou nécessite HTTPS / localhost.", "err");
+      return;
+    }
+
     try {
       const constraints = {
         video: {
@@ -93,24 +100,59 @@ function initJsWebcam() {
         audio: false,
       };
 
-      // Tente d'associer le deviceId correspondant à l'index sélectionné si disponible
+      // Tente d'associer le deviceId correspondant à l'option sélectionnée si disponible
       try {
         const devices = await navigator.mediaDevices.enumerateDevices();
         const videoDevices = devices.filter((d) => d.kind === "videoinput");
-        const idx = Number(select?.value || 0);
-        if (videoDevices[idx]?.deviceId) {
-          constraints.video.deviceId = { exact: videoDevices[idx].deviceId };
+        const selectedIdx = select && select.selectedIndex >= 0 ? select.selectedIndex : 0;
+        if (videoDevices[selectedIdx]?.deviceId) {
+          constraints.video.deviceId = { ideal: videoDevices[selectedIdx].deviceId };
         }
       } catch (_) {}
 
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+      } catch (err) {
+        console.warn("Échec contraintes idéales, repli sur { video: true } :", err);
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      }
+
       jsWebcamStream = stream;
+
+      // Configuration du flux direct pour lecture en continu
+      video.muted = true;
+      video.defaultMuted = true;
+      video.playsInline = true;
+      video.setAttribute("playsinline", "");
+      video.setAttribute("muted", "");
       video.srcObject = stream;
+
+      // Rendre le conteneur visible avant la lecture pour que le navigateur initialise le rendu
       container.hidden = false;
+
+      // Démarrer la lecture continue de la vidéo
+      try {
+        await video.play();
+      } catch (playErr) {
+        console.warn("video.play() auto error :", playErr);
+      }
+
+      video.onloadedmetadata = () => {
+        video.play().catch((e) => console.warn("play on loadedmetadata :", e));
+      };
+
+      video.onplaying = () => {
+        if (hint) {
+          hint.textContent = `Direct actif (${video.videoWidth || 1280}x${video.videoHeight || 720})`;
+          hint.className = "result";
+        }
+      };
+
       toggleBtn.textContent = "■ Arrêter le direct (JS)";
       toggleBtn.classList.remove("btn-primary-soft");
       toggleBtn.classList.add("danger");
-      toast("Direct vidéo JS activé (cadrage).");
+      toast("Direct vidéo JS activé (cadrage en direct).");
     } catch (err) {
       toast("Impossible d'accéder à la webcam en JS : " + err.message, "err");
       stopDirect();
@@ -119,14 +161,22 @@ function initJsWebcam() {
 
   function stopDirect() {
     if (jsWebcamStream) {
-      jsWebcamStream.getTracks().forEach((track) => track.stop());
+      jsWebcamStream.getTracks().forEach((track) => {
+        try { track.stop(); } catch (_) {}
+      });
       jsWebcamStream = null;
     }
-    video.srcObject = null;
+    if (video) {
+      try { video.pause(); } catch (_) {}
+      video.srcObject = null;
+    }
     container.hidden = true;
     toggleBtn.textContent = "👁 Voir le direct (JS)";
     toggleBtn.classList.remove("danger");
     toggleBtn.classList.add("btn-primary-soft");
+    if (hint && hint.textContent.startsWith("Direct actif")) {
+      hint.textContent = "";
+    }
   }
 
   // Rendu accessible globalement pour couper la webcam avant qu'OpenCV n'enregistre
@@ -145,9 +195,11 @@ function initJsWebcam() {
   }
 
   if (select) {
-    select.addEventListener("change", () => {
+    select.addEventListener("change", async () => {
       if (!container.hidden) {
-        startDirect();
+        stopDirect();
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        await startDirect();
       }
     });
   }
@@ -736,6 +788,8 @@ async function handleAction(name, action, root, triggerBtn) {
         // Couper le direct JS pour libérer la caméra avant qu'OpenCV ne l'ouvre
         if (typeof window.stopJsWebcam === "function") {
           window.stopJsWebcam();
+          // Laisser un court délai pour que le système libère le descripteur vidéo
+          await new Promise((r) => setTimeout(r, 300));
         }
 
         set("record-status", "Enregistrement…");

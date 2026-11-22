@@ -60,9 +60,22 @@ class Recorder:
             if self._recording:
                 raise RuntimeError("Un enregistrement est déjà en cours.")
 
-            cap = cv2.VideoCapture(camera_index)
-            if not cap.isOpened():
+            backend = cv2.CAP_V4L2 if platform.system() == "Linux" else None
+            cap = None
+            for _ in range(5):
+                cap = (
+                    cv2.VideoCapture(camera_index, backend)
+                    if backend is not None
+                    else cv2.VideoCapture(camera_index)
+                )
+                if cap.isOpened():
+                    break
                 cap.release()
+                time.sleep(0.2)
+
+            if cap is None or not cap.isOpened():
+                if cap is not None:
+                    cap.release()
                 raise RuntimeError(f"Impossible d'ouvrir la caméra (index {camera_index}).")
 
             if width and height:
@@ -148,15 +161,38 @@ recorder = Recorder()
 
 
 def list_cameras(max_index: int = 8) -> list[dict]:
-    """Énumère les caméras réellement utilisables (index + nom lisible).
-
-    Chaque caméra est vérifiée en lisant une frame : cela écarte les nœuds
-    « metadata » qui apparaissent sous le même nom que la vraie caméra.
-    """
-    candidates = (
-        _sysfs_candidates() if platform.system() == "Linux" else _index_candidates(max_index)
-    )
+    """Énumère les caméras réellement utilisables (index + nom lisible)."""
+    if platform.system() == "Linux":
+        candidates = _sysfs_candidates()
+        capture_cams = [cam for cam in candidates if _is_v4l2_capture(cam["index"])]
+        return capture_cams if capture_cams else candidates
+    candidates = _index_candidates(max_index)
     return [cam for cam in candidates if _can_read_frame(cam["index"])]
+
+
+def _is_v4l2_capture(index: int) -> bool:
+    """Vérifie si le nœud V4L2 est un périphérique de capture vidéo (sans blocage)."""
+    import fcntl
+    import struct
+
+    dev_path = f"/dev/video{index}"
+    if not os.path.exists(dev_path):
+        return False
+    try:
+        fd = os.open(dev_path, os.O_RDWR | os.O_NONBLOCK)
+    except OSError:
+        # Périphérique occupé (ex. cadrage JS en cours) : c'est bien une caméra valide
+        return True
+    try:
+        buf = bytearray(104)
+        fcntl.ioctl(fd, 0x80685600, buf)  # VIDIOC_QUERYCAP
+        driver, card, bus_info, version, capabilities, device_caps = struct.unpack("16s32s32sIII", buf[:92])
+        caps = device_caps if device_caps != 0 else capabilities
+        return bool(caps & (0x00000001 | 0x00001000))
+    except Exception:
+        return False
+    finally:
+        os.close(fd)
 
 
 def _sysfs_candidates() -> list[dict]:

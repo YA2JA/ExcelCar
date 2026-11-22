@@ -88,7 +88,8 @@ h2 { font-size: 1.05rem; margin: 0 0 12px; }
 #camera-js-video {
   display: block;
   max-width: 100%;
-  max-height: 400px;
+  max-height: 440px;
+  min-height: 200px;
   width: auto;
   height: auto;
   object-fit: contain;
